@@ -122,7 +122,11 @@ internal fun LazyListScope.settingsLyricSection(nav: Nav, p: Pal) {
     item { SwitchRow("远处歌词模糊", "离当前句较远的行轻微模糊（更有层次，略耗性能）", UiPref.lyricBlur) { UiPref.lyricBlur = it; UiPref.save() } }
     if (!Plat.isDesktop && Features.on("notify")) item { SwitchRow("通知栏歌词", "播放通知里显示当前这句歌词；也会发送状态栏歌词（魅族协议，配合状态栏歌词模块）", DeskLyric.notify) { DeskLyric.notify = it; DeskLyric.save() } }
     if (Features.on("desk")) item { SwitchRow("桌面歌词", "置顶的悬浮歌词窗：鼠标移上去可以切歌、调字号、锁定；托盘菜单也能开关", DeskLyric.on) { DeskLyric.on = it; DeskLyric.save() } }
-    if (Features.on("desk") && DeskLyric.on) deskLyricSettings(p)
+    if (Features.on("desk") && DeskLyric.on) item {
+        NavRow("桌面歌词设置", "样式、外观与悬浮窗位置", DeskLyric.STYLES[if (DeskLyric.qqStyle) 1 else 0]) {
+            nav.push(Page.SetSub("desktop-lyrics"))
+        }
+    }
 }
 
 internal fun LazyListScope.settingsAdvSection(

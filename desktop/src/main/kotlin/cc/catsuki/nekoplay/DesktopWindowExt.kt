@@ -142,7 +142,9 @@ private fun TrayMenu(appIcon: androidx.compose.ui.graphics.painter.Painter, at: 
         if (Features.on("desk")) {
             add((if (DeskLyric.on) "关闭桌面歌词" else "打开桌面歌词") to { DeskLyric.on = !DeskLyric.on; DeskLyric.save() })
             if (DeskLyric.on) add("回正桌面歌词" to { DeskLyric.resetPos() })
-            if (DeskLyric.on && DeskLyric.locked) add("解锁桌面歌词" to { DeskLyric.locked = false; DeskLyric.save() })
+            if (DeskLyric.on && (DeskLyric.locked || DeskLyric.qqStyle)) {
+                add((if (DeskLyric.locked) "解锁桌面歌词" else "锁定桌面歌词") to { DeskLyric.locked = !DeskLyric.locked; DeskLyric.save() })
+            }
             add("" to null)
         }
         add("退出" to quit)

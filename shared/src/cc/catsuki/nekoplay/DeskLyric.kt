@@ -10,8 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -25,6 +25,18 @@ import androidx.compose.ui.unit.sp
 
 /** 桌面歌词（电脑版悬浮窗 / 手机通知栏共用的设置和取词逻辑） */
 object DeskLyric {
+    val STYLES = listOf("NEKOPLAY 样式", "类 QQ 音乐样式")
+    var qqStyle by mutableStateOf(false)
+    var qqTranslate by mutableStateOf(true)
+    var qqSingle by mutableStateOf(false)
+    var qqPalette by mutableIntStateOf(0)
+    var qqBaseScale by mutableFloatStateOf(1f)
+    var qqFont by mutableStateOf("")
+    var qqColors by mutableStateOf("")
+    var qqMonitor by mutableStateOf("")
+    var qqAutoOn by mutableStateOf(false)
+    var qqWidth by mutableIntStateOf(860)
+    var qqHeight by mutableIntStateOf(170)
     val LINE_MODES = listOf("单行", "双行 · 译文", "双行 · 下一句")
     val ALIGNS = listOf("居中", "左对齐", "右对齐")
     val COLOR_NAMES = listOf("跟随主题", "冰蓝", "樱粉", "琥珀", "翠绿", "纯白")
@@ -49,6 +61,14 @@ object DeskLyric {
 
     private val k get() = Plat.prefs("ui")
     fun load() {
+        qqStyle = k.getBoolean("dl_qq_style", false)
+        qqTranslate = k.getBoolean("dl_qq_translate", true)
+        qqSingle = k.getBoolean("dl_qq_single", false); qqPalette = k.getInt("dl_qq_palette", 0).coerceIn(0, 4)
+        qqBaseScale = k.getFloat("dl_qq_scale", 1f).coerceIn(.8f, 1.2f); qqFont = k.getString("dl_qq_font", "") ?: ""
+        qqColors = k.getString("dl_qq_colors", "") ?: ""; qqMonitor = k.getString("dl_qq_monitor", "") ?: ""
+        qqAutoOn = k.getBoolean("dl_qq_auto", false)
+        qqWidth = k.getInt("dl_qq_width", 860).coerceAtLeast(460)
+        qqHeight = k.getInt("dl_qq_height", 170).coerceAtLeast(132)
         on = k.getBoolean("dl_on", false); locked = k.getBoolean("dl_lock", false); size = k.getInt("dl_size", 30).coerceIn(18, 60)
         x = k.getInt("dl_x", -1); y = k.getInt("dl_y", -1); notify = k.getBoolean("lyric_notify", false); showTr = k.getBoolean("dl_tr", true)
         lineMode = k.getInt("dl_lines", if (showTr) 1 else 2).coerceIn(0, 2)
@@ -66,7 +86,12 @@ object DeskLyric {
             .putInt("dl_x", x).putInt("dl_y", y).putBoolean("lyric_notify", notify).putBoolean("dl_tr", showTr)
             .putInt("dl_lines", lineMode).putInt("dl_align", align).putInt("dl_color", colorIdx)
             .putBoolean("dl_bold", bold).putBoolean("dl_stroke", stroke).putBoolean("dl_kara", karaoke)
-            .putFloat("dl_alpha", textAlpha).putFloat("dl_bg", bgAlpha).apply()
+            .putFloat("dl_alpha", textAlpha).putFloat("dl_bg", bgAlpha)
+            .putBoolean("dl_qq_style", qqStyle).putBoolean("dl_qq_translate", qqTranslate)
+            .putBoolean("dl_qq_single", qqSingle).putInt("dl_qq_palette", qqPalette).putFloat("dl_qq_scale", qqBaseScale)
+            .putString("dl_qq_font", qqFont).putString("dl_qq_colors", qqColors).putString("dl_qq_monitor", qqMonitor)
+            .putBoolean("dl_qq_auto", qqAutoOn)
+            .putInt("dl_qq_width", qqWidth).putInt("dl_qq_height", qqHeight).apply()
     }
     fun resetPos() { x = -1; y = -1; save(); resetRev++ }
 
@@ -82,8 +107,41 @@ object DeskLyric {
 
 /** 设置页里的桌面歌词详细配置项 */
 fun LazyListScope.deskLyricSettings(p: Pal) {
-    item { SwitchRow("锁定桌面歌词", "锁定后不能拖动且点击穿透；鼠标移到歌词上悬停 3 秒自动弹出解锁按钮", DeskLyric.locked) { DeskLyric.locked = it; DeskLyric.save() } }
     item {
+        SetLine("桌面歌词样式", "选择悬浮歌词的排版与交互") {
+            ChipRow(DeskLyric.STYLES, if (DeskLyric.qqStyle) 1 else 0) { DeskLyric.qqStyle = it == 1; DeskLyric.save() }
+        }
+    }
+    item { SwitchRow("锁定桌面歌词", "锁定后不能拖动且点击穿透；鼠标移到歌词上悬停 3 秒自动弹出解锁按钮", DeskLyric.locked) { DeskLyric.locked = it; DeskLyric.save() } }
+    if (DeskLyric.qqStyle) {
+        item { SwitchRow("播放时自动开启桌面歌词", "开始播放时显示悬浮歌词", DeskLyric.qqAutoOn) { DeskLyric.qqAutoOn = it; DeskLyric.save() } }
+        item { SwitchRow("单行居中", "只显示当前句；关闭后按译文自动选择双行排版", DeskLyric.qqSingle) { DeskLyric.qqSingle = it; DeskLyric.save() } }
+        item { SetLine("字体家族", "选择桌面歌词字体类别") {
+            val fonts = listOf("", "sans-serif", "serif", "monospace")
+            ChipRow(listOf("跟随应用", "无衬线", "衬线", "等宽"), fonts.indexOf(DeskLyric.qqFont).coerceAtLeast(0)) { DeskLyric.qqFont = fonts[it]; DeskLyric.save() }
+        } }
+        item { SetLine("歌词配色", "未唱与已唱使用不同颜色") {
+            ChipRow(listOf("经典绿", "冰蓝", "樱粉", "琥珀", "自定义"), DeskLyric.qqPalette) { DeskLyric.qqPalette = it; DeskLyric.save() }
+        } }
+        item {
+            val nav = LocalNav.current
+            NavRow("自定义渐变与描边", "依次填写未唱起止色、已唱起止色和描边色", null) {
+                nav.input = InputSpec("歌词颜色", "五个 RGB 十六进制颜色，以逗号分隔") { value ->
+                    val colors = value.split(',', '，').map { it.trim().removePrefix("#") }
+                    if (colors.size != 5 || colors.any { !it.matches(Regex("[0-9a-fA-F]{6}")) }) {
+                        nav.toast = "请填写五个六位颜色值，例如 FFFFFF,EEEEEE,82FFAA,35C990,151515"
+                    } else { DeskLyric.qqColors = colors.joinToString(","); DeskLyric.qqPalette = 4; DeskLyric.save() }
+                }
+            }
+        }
+        deskLyricHotkeySettings()
+        item {
+        SwitchRow("显示翻译", "有译文时自动双语居中；关闭后两行交错显示", DeskLyric.qqTranslate) {
+            DeskLyric.qqTranslate = it; DeskLyric.save()
+        }
+        }
+    }
+    if (!DeskLyric.qqStyle) item {
         SetLine("桌面歌词字号", "悬浮歌词主句大小（18–60）") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { NSlider(DeskLyric.size.toFloat(), 18f..60f, onDone = { DeskLyric.save() }) { DeskLyric.size = it.toInt() } }
@@ -91,9 +149,11 @@ fun LazyListScope.deskLyricSettings(p: Pal) {
             }
         }
     }
-    item { SetLine("显示行数", "单行极简、双行优先显示翻译，或双行显示下一句预告") { ChipRow(DeskLyric.LINE_MODES, DeskLyric.lineMode) { DeskLyric.lineMode = it; DeskLyric.save() } } }
-    item { SetLine("水平对齐", "悬浮窗内文字的对齐方向") { ChipRow(DeskLyric.ALIGNS, DeskLyric.align) { DeskLyric.align = it; DeskLyric.save() } } }
-    item { SetLine("高亮颜色", "已演唱部分的强调色") { ChipRow(DeskLyric.COLOR_NAMES, DeskLyric.colorIdx) { DeskLyric.colorIdx = it; DeskLyric.save() } } }
+    if (!DeskLyric.qqStyle) {
+        item { SetLine("显示行数", "单行极简、双行优先显示翻译，或双行显示下一句预告") { ChipRow(DeskLyric.LINE_MODES, DeskLyric.lineMode) { DeskLyric.lineMode = it; DeskLyric.save() } } }
+        item { SetLine("水平对齐", "悬浮窗内文字的对齐方向") { ChipRow(DeskLyric.ALIGNS, DeskLyric.align) { DeskLyric.align = it; DeskLyric.save() } } }
+    }
+    if (!DeskLyric.qqStyle) item { SetLine("高亮颜色", "已演唱部分的强调色") { ChipRow(DeskLyric.COLOR_NAMES, DeskLyric.colorIdx) { DeskLyric.colorIdx = it; DeskLyric.save() } } }
     item {
         SetLine("文字不透明度", "调低后更融入桌面壁纸") {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -102,7 +162,7 @@ fun LazyListScope.deskLyricSettings(p: Pal) {
             }
         }
     }
-    item {
+    if (!DeskLyric.qqStyle) item {
         SetLine("常驻背景底板", "0% 表示仅鼠标移上去时显示背景；调高后常驻半透明底条") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { NSlider(DeskLyric.bgAlpha, 0f..0.85f, onDone = { DeskLyric.save() }) { DeskLyric.bgAlpha = it } }
@@ -124,7 +184,10 @@ fun LazyListScope.deskLyricSettings(p: Pal) {
  * 悬浮歌词：当前句（唱过的部分染成主色）+ 下面一行（翻译或下一句）。
  * 字带深色描边，放在任何壁纸上都看得清；换句时新句从下面淡入。没锁时鼠标移上去出现半透明底板和控制条。
  */
-@Composable fun DeskLyricView(hover: Boolean, unlockReady: Boolean = false, unlockProgress: Float = 0f, onClose: () -> Unit) {
+@Composable fun DeskLyricView(
+    hover: Boolean, unlockReady: Boolean = false, unlockProgress: Float = 0f,
+    onShowPlayer: () -> Unit = {}, onOpenSettings: () -> Unit = {}, onClose: () -> Unit,
+) {
     val p = c
     val st by Engine.state.collectAsState()
     val t = st.current
@@ -150,8 +213,20 @@ fun LazyListScope.deskLyricSettings(p: Pal) {
         else -> nextText
     }
     val showBar = hover && !DeskLyric.locked
-    val showUnlock = DeskLyric.locked && unlockReady
-    val showUnlockHint = DeskLyric.locked && !unlockReady && unlockProgress > 0.1f
+    val showUnlock = !DeskLyric.qqStyle && DeskLyric.locked && unlockReady
+    val showUnlockHint = !DeskLyric.qqStyle && DeskLyric.locked && !unlockReady && unlockProgress > 0.1f
+    var offsetNotice by remember(t?.id) { mutableStateOf("") }
+    var noticeRevision by remember(t?.id) { mutableIntStateOf(0) }
+    LaunchedEffect(noticeRevision) { if (offsetNotice.isNotEmpty()) { kotlinx.coroutines.delay(1150); offsetNotice = "" } }
+    fun nudge(delta: Long) {
+        t?.let { track ->
+            val updated = LyricOffset.of(track.id) + delta
+            LyricOffset.set(track.id, updated)
+            offsetNotice = "${if (updated > 0) "+" else ""}${updated / 1000.0}s"
+            noticeRevision++
+        }
+    }
+    val hasTranslation = remember(l) { l.any { !it.tr.isNullOrBlank() } }
     val panel = androidx.compose.animation.core.animateFloatAsState(if (showBar || showUnlock) 1f else 0f, Motion.standard(), label = "pn")
     val panelVisible by remember { derivedStateOf { panel.value > 0.01f } }
     val ink = Color(0xFF0E1015)
@@ -166,12 +241,19 @@ fun LazyListScope.deskLyricSettings(p: Pal) {
         .drawBehind {
             val pv = panel.value
             val bgA = maxOf(DeskLyric.bgAlpha, if (showBar) .92f * pv else .68f * pv)
-            if (bgA > 0.005f) drawRect(p.page.copy(alpha = bgA))
-            if (pv > 0f && !Look.flat) drawRect(p.k.copy(alpha = pv), style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+            if (DeskLyric.qqStyle) {
+                val alpha = if (DeskLyric.locked || !hover) 0f else .55f * pv
+                if (alpha > .005f) drawRoundRect(Color(0xFF141414).copy(alpha = alpha), cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()))
+            } else {
+                if (bgA > 0.005f) drawRect(p.page.copy(alpha = bgA))
+                if (pv > 0f && !Look.flat) drawRect(p.k.copy(alpha = pv), style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+            }
         }) {
         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 6.dp), horizontalAlignment = hAlign, verticalArrangement = Arrangement.Center) {
             // 控制条：正常悬停显示完整工具栏；锁定后悬停 3 秒显示解锁与回正，悬停计时期间显示柔和倒计时条
-            Row(Modifier.height(30.dp).align(Alignment.CenterHorizontally).graphicsLayer { alpha = if (showUnlockHint) .9f else panel.value }, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.height(30.dp).align(Alignment.CenterHorizontally).graphicsLayer {
+                alpha = if (DeskLyric.qqStyle && !showBar) 0f else if (showUnlockHint) .9f else panel.value
+            }, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 @Composable fun I(icon: String, on: Boolean = false, act: () -> Unit) = Box(Modifier.size(30.dp).press(.92f) { act() }.background(if (on) p.p else Color.Transparent).nbf(1.dp, p.k), contentAlignment = Alignment.Center) { NIcon(icon, 15.dp, if (on) Color.White else p.k) }
                 @Composable fun L(label: String, on: Boolean = false, act: () -> Unit) = Box(Modifier.height(30.dp).defaultMinSize(minWidth = 30.dp).press(.92f) { act() }.background(if (on) p.p else Color.Transparent).nbf(1.dp, p.k).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) { T(trKnown(label), 12, if (on) Color.White else p.k, 700, mono = true) }
                 when {
@@ -189,12 +271,17 @@ fun LazyListScope.deskLyricSettings(p: Pal) {
                             }
                         }
                     }
-                    panelVisible && !DeskLyric.locked -> {
+                    showBar && DeskLyric.qqStyle -> {
+                        QqLyricToolbar(st.playing, hasTranslation, offsetNotice, onShowPlayer, onOpenSettings, ::nudge, onClose)
+                    }
+                    panelVisible && !DeskLyric.locked && !DeskLyric.qqStyle -> {
                         I(NIcons.prev) { Engine.prev() }; I(if (st.playing) NIcons.pause else NIcons.play) { Engine.toggle() }; I(NIcons.next) { Engine.next() }
                         Spacer(Modifier.width(8.dp))
-                        L("A−") { DeskLyric.size = (DeskLyric.size - 2).coerceAtLeast(18); DeskLyric.save() }
-                        L("A+") { DeskLyric.size = (DeskLyric.size + 2).coerceAtMost(60); DeskLyric.save() }
-                        L(when (DeskLyric.lineMode) { 0 -> "单"; 1 -> "译"; else -> "双" }, DeskLyric.lineMode != 0) { DeskLyric.lineMode = (DeskLyric.lineMode + 1) % 3; DeskLyric.save() }
+                        run {
+                            L("A−") { DeskLyric.size = (DeskLyric.size - 2).coerceAtLeast(18); DeskLyric.save() }
+                            L("A+") { DeskLyric.size = (DeskLyric.size + 2).coerceAtMost(60); DeskLyric.save() }
+                            L(when (DeskLyric.lineMode) { 0 -> "单"; 1 -> "译"; else -> "双" }, DeskLyric.lineMode != 0) { DeskLyric.lineMode = (DeskLyric.lineMode + 1) % 3; DeskLyric.save() }
+                        }
                         L("回正") { DeskLyric.resetPos() }
                         Spacer(Modifier.width(8.dp))
                         I(NIcons.lock) { DeskLyric.locked = true; DeskLyric.save() }; I(NIcons.close) { onClose() }
@@ -202,6 +289,10 @@ fun LazyListScope.deskLyricSettings(p: Pal) {
                 }
             }
             Spacer(Modifier.height(2.dp))
+            if (DeskLyric.qqStyle) {
+                DeskLyricQqContent(l, i, text, { now.longValue }, Modifier.fillMaxWidth().weight(1f))
+                return@Column
+            }
             // 换句：新句从下面淡入
             val contentAlign = when (DeskLyric.align) { 1 -> Alignment.CenterStart; 2 -> Alignment.CenterEnd; else -> Alignment.Center }
             androidx.compose.animation.AnimatedContent(text, Modifier.graphicsLayer { alpha = DeskLyric.textAlpha }, transitionSpec = {

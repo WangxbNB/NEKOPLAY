@@ -1,6 +1,10 @@
 package cc.catsuki.nekoplay
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.toComposeImageBitmap
@@ -70,6 +74,16 @@ fun main() {
     DiscordRpc.start()
     WinMediaKeys.start()
     application {
+        BindWinDeskLyricHotkeys()
+        LaunchedEffect(DeskLyric.qqStyle, DeskLyric.qqAutoOn, Features.on("desk")) {
+            if (DeskLyric.qqStyle && DeskLyric.qqAutoOn && Features.on("desk")) {
+                var playing = Engine.state.value.playing
+                Engine.state.collect { state ->
+                    if (state.playing && !playing && !DeskLyric.on) { DeskLyric.on = true; DeskLyric.save() }
+                    playing = state.playing
+                }
+            }
+        }
         val state = rememberWindowState(size = DpSize(w.dp, h.dp), position = if (System.getenv("NEKOPLAY_W") != null) androidx.compose.ui.window.WindowPosition(0.dp, 0.dp) else androidx.compose.ui.window.WindowPosition.PlatformDefault)
         val quit = { Engine.savePosition(); Stats.flushSync(); (Plat.impl.vst as? DesktopVstHost)?.shutdown(); SingleInstance.release(); exitApplication() }
         var visible by remember { mutableStateOf(true) }
@@ -109,7 +123,16 @@ fun main() {
         }
         if (UiPref.tray && trayOk) NekoTrayHost(appIcon, show, quit)
         val close = { if (UiPref.tray && trayOk) { visible = false; if (UiPref.lowMem) Thread { Thread.sleep(1500); System.gc(); WinMem.trim() }.apply { isDaemon = true }.start() } else quit() }
-        if (DeskLyric.on && Features.on("desk")) DeskLyricWindow(appIcon)
+        if (DeskLyric.on && Features.on("desk")) key(DeskLyric.qqStyle) {
+            DeskLyricWindow(appIcon, onShowPlayer = show, onOpenSettings = {
+                show()
+                Keys.nav?.let { nav ->
+                    nav.player = false
+                    val page = Page.SetSub("desktop-lyrics")
+                    if (nav.stack.lastOrNull() != page) nav.push(page)
+                }
+            })
+        }
         remember { MeterBar.load() }
         if (MeterBar.visible && Plugins.enabledMeters.isNotEmpty()) MeterBarWindow(appIcon)
         val macNativeRound = remember { UiPref.isMac && UiPref.round }
@@ -157,31 +180,66 @@ fun main() {
     }
 }
 
-private fun defaultDeskLyricPos(ref: java.awt.Point? = null): androidx.compose.ui.window.WindowPosition {
+private fun defaultDeskLyricPos(width: Int, height: Int, ref: java.awt.Point? = null): androidx.compose.ui.window.WindowPosition {
     val u = if (ref != null) WinFrame.usable(ref) else WinFrame.usable()
-    return androidx.compose.ui.window.WindowPosition((u.x + (u.width - 860) / 2).dp, (u.y + u.height - 140 - 150).dp)
+    return androidx.compose.ui.window.WindowPosition((u.x + (u.width - width) / 2).dp, (u.y + u.height - height - 150).dp)
 }
 
 /** 桌面歌词悬浮窗：透明、置顶、不抢焦点；没锁时可拖动与一键回正，锁定后点击穿透且悬停 3 秒自动唤出解锁按钮 */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-private fun androidx.compose.ui.window.ApplicationScope.DeskLyricWindow(appIcon: androidx.compose.ui.graphics.painter.Painter) {
-    val ws = rememberWindowState(size = DpSize(860.dp, 140.dp),
-        position = if (DeskLyric.x >= 0) androidx.compose.ui.window.WindowPosition(DeskLyric.x.dp, DeskLyric.y.dp) else defaultDeskLyricPos())
+private fun androidx.compose.ui.window.ApplicationScope.DeskLyricWindow(
+    appIcon: androidx.compose.ui.graphics.painter.Painter,
+    onShowPlayer: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val qq = DeskLyric.qqStyle
+    val qqInitial = remember { if (qq) restoreQqLyricGeometry() else null }
+    val initialWidth = qqInitial?.width ?: 860
+    val initialHeight = qqInitial?.height ?: 140
+    val ws = rememberWindowState(size = DpSize(initialWidth.dp, initialHeight.dp),
+        position = if (qqInitial != null) androidx.compose.ui.window.WindowPosition(qqInitial.x.dp, qqInitial.y.dp)
+        else if (DeskLyric.x >= 0)
+            androidx.compose.ui.window.WindowPosition(DeskLyric.x.dp, DeskLyric.y.dp)
+        else defaultDeskLyricPos(initialWidth, initialHeight))
     Window(onCloseRequest = { DeskLyric.on = false; DeskLyric.save() }, state = ws, title = "NEKOPLAY Lyrics", icon = appIcon, undecorated = true, transparent = true,
         alwaysOnTop = true, focusable = false, resizable = false) {
         var hover by remember { mutableStateOf(false) }
+        // Alpha-zero pixels do not receive Win32 pointer-enter events. Track the pointer
+        // geometrically so idle can stay fully transparent, including the resize handles.
+        LaunchedEffect(qq, DeskLyric.locked) {
+            if (qq) {
+                hover = false
+                if (!DeskLyric.locked) while (true) {
+                    hover = runCatching {
+                        window.isShowing && java.awt.MouseInfo.getPointerInfo()?.location?.let { window.bounds.contains(it) } == true
+                    }.getOrDefault(false)
+                    kotlinx.coroutines.delay(32)
+                }
+            }
+        }
         var unlockReady by remember { mutableStateOf(false) }
         var unlockProgress by remember { mutableFloatStateOf(0f) }
 
         LaunchedEffect(Unit) { ClickThrough.hideFromTaskbar(window) }
         LaunchedEffect(DeskLyric.locked, unlockReady) {
-            ClickThrough.set(window, DeskLyric.locked && !unlockReady)
+            ClickThrough.set(window, DeskLyric.locked && (qq || !unlockReady))
         }
+        var handledReset by remember { mutableIntStateOf(DeskLyric.resetRev) }
         LaunchedEffect(DeskLyric.resetRev) {
-            if (DeskLyric.resetRev > 0) {
+            if (DeskLyric.resetRev != handledReset) {
+                handledReset = DeskLyric.resetRev
+                if (qq) {
+                    val screen = lyricPrimaryDisplay()
+                    val bounds = qqLyricDefaultBounds(screen.bounds)
+                    ws.size = DpSize(bounds.width.dp, bounds.height.dp)
+                    ws.position = androidx.compose.ui.window.WindowPosition(bounds.x.dp, bounds.y.dp)
+                    window.bounds = bounds
+                    saveQqLyricGeometry(bounds, screen)
+                    return@LaunchedEffect
+                }
                 val centerPt = runCatching { java.awt.Point(window.x + window.width / 2, window.y + window.height / 2) }.getOrNull()
-                val target = defaultDeskLyricPos(centerPt)
+                val target = defaultDeskLyricPos(window.width.coerceAtLeast(1), window.height.coerceAtLeast(1), centerPt)
                 ws.position = target
                 if (target is androidx.compose.ui.window.WindowPosition.Absolute) {
                     runCatching { window.setLocation(target.x.value.toInt(), target.y.value.toInt()) }
@@ -189,7 +247,7 @@ private fun androidx.compose.ui.window.ApplicationScope.DeskLyricWindow(appIcon:
             }
         }
         LaunchedEffect(DeskLyric.locked) {
-            if (!DeskLyric.locked) {
+            if (qq || !DeskLyric.locked) {
                 unlockReady = false; unlockProgress = 0f
                 return@LaunchedEffect
             }
@@ -220,20 +278,42 @@ private fun androidx.compose.ui.window.ApplicationScope.DeskLyricWindow(appIcon:
                 }
             }
         }
-        LaunchedEffect(Unit) {
+        if (!qq) LaunchedEffect(Unit) {
             snapshotFlow { ws.position }.collect { p ->
-                if (p is androidx.compose.ui.window.WindowPosition.Absolute) { DeskLyric.x = p.x.value.toInt(); DeskLyric.y = p.y.value.toInt(); DeskLyric.save() }
+                if (p is androidx.compose.ui.window.WindowPosition.Absolute && window.isShowing &&
+                    (DeskLyric.x != window.x || DeskLyric.y != window.y)) {
+                    DeskLyric.x = window.x; DeskLyric.y = window.y; DeskLyric.save()
+                }
             }
         }
         NekoTheme {
+            val finishGeometry: (LyricDisplay) -> Unit = { screen -> saveQqLyricGeometry(window.bounds, screen) }
             val body = @Composable {
-                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()
-                    .onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Enter) { hover = true }
-                    .onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Exit) { hover = false }) {
-                    DeskLyricView(hover, unlockReady, unlockProgress) { DeskLyric.on = false; DeskLyric.save() }
+                Box(Modifier.fillMaxSize()
+                    .onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Enter) { if (!qq) hover = true }
+                    .onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Exit) { if (!qq) hover = false }) {
+                    val lyricArea = if (qq) Modifier.fillMaxSize().padding(
+                        start = qqLyricResizeBand, end = qqLyricResizeBand,
+                        top = qqLyricResizeBand * 2, bottom = qqLyricResizeBand,
+                    ) else Modifier.fillMaxSize()
+                    val draggableArea = if (qq && !DeskLyric.locked) {
+                        Modifier.fillMaxSize().background(if (hover) qqLyricHitTint else androidx.compose.ui.graphics.Color.Transparent)
+                            .qqLyricMove(window, finishGeometry)
+                    } else Modifier.fillMaxSize()
+                    Box(draggableArea) {
+                        Box(lyricArea) {
+                            DeskLyricView(hover, unlockReady, unlockProgress,
+                                onShowPlayer = onShowPlayer, onOpenSettings = onOpenSettings) {
+                                DeskLyric.on = false; DeskLyric.save()
+                            }
+                        }
+                    }
+                    if (qq && !DeskLyric.locked) {
+                        QqLyricResizeEdges(window, finishGeometry)
+                    }
                 }
             }
-            if (DeskLyric.locked) body() else WindowDraggableArea { body() }
+            if (DeskLyric.locked || qq) body() else WindowDraggableArea { body() }
         }
     }
 }
